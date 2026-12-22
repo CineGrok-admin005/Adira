@@ -12,13 +12,23 @@ name: ADIRA — Heartbeat (daily health report)
 # Kept deliberately tiny: Supabase + Telegram only, no LLM, no images, no news APIs.
 # It has to be the last thing standing, so it depends on as little as possible.
 #
-# It also keeps the repository active. GitHub disables scheduled workflows in repos with
-# no activity, which is a prime suspect for the fourteen-day silence.
+# KEEPALIVE: GitHub disables every scheduled workflow in a public repo after 60 days
+# without a COMMIT — scheduled runs do not count as activity, so running daily did not
+# protect us. Last commit 2026-09-03 → all four workflows went "disabled_inactivity" on
+# ~2026-11-03 and ADIRA (heartbeat included) went silent. The final step below calls the
+# enable endpoint for every workflow each day, which resets that inactivity timer.
+# If heartbeats ever stop arriving anyway: Actions tab → each workflow → "Enable workflow".
 
 on:
   schedule:
     - cron: '13 4 * * *'   # ~9:43 AM IST — after the morning slot, before midday
   workflow_dispatch:
+
+# actions:write is for the keepalive step; contents:read keeps checkout working once
+# permissions are declared explicitly.
+permissions:
+  actions: write
+  contents: read
 
 concurrency:
   group: adira-heartbeat
@@ -47,3 +57,13 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           TELEGRAM_BOT_TOKEN:        ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID:          ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Keep scheduled workflows enabled (inactivity keepalive)
+        if: always()   # must run even when the health report fails
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for wf in adira-growth.yml adira-commentary.yml adira-explainer.yml adira-heartbeat.yml; do
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable"
+            echo "kept enabled: $wf"
+          done

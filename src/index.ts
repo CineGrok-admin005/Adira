@@ -213,12 +213,14 @@ export async function runGrowthAgent(dryRun = false): Promise<void> {
       console.log('🚀 AUTO_POST=true — posting to platforms...');
       try { await postToTwitter(posts.twitter); }
       catch (err) { console.error('❌ Twitter:', err instanceof Error ? err.message : err); }
-      try { await postToLinkedIn(posts.linkedin, posts.imageBuffer); }
+      let linkedinUrn: string | undefined;
+      try { linkedinUrn = await postToLinkedIn(posts.linkedin, posts.imageBuffer); }
       catch (err) { console.error('❌ LinkedIn:', err instanceof Error ? err.message : err); await notifyFailure('LinkedIn publish FAILED — the row will still say posted', err); }
 
       if (backlogId) {
-        const { markBacklogItemPosted } = await import('./supabase/queue');
+        const { markBacklogItemPosted, recordPublish } = await import('./supabase/queue');
         await markBacklogItemPosted(backlogId);
+        if (linkedinUrn) await recordPublish(backlogId, { linkedinUrn, publishedAt: new Date().toISOString() });
       }
     }
 
@@ -376,33 +378,42 @@ export async function runCommentaryAgent(): Promise<void> {
     console.log('📱 Sending commentary draft to Telegram...');
     await sendCommentaryDraft(post);
 
+    let linkedinUrn: string | undefined;
     if (AUTO_POST) {
       console.log('🚀 AUTO_POST=true — posting commentary to LinkedIn...');
       // Twitter is intentionally NOT auto-posted: tweets are now written manually
       // from the TWEET BRIEF via the Tweets Claude project (X API also costs money).
-      try { await postToLinkedIn(post.linkedin, post.imageBuffer); }
+      try { linkedinUrn = await postToLinkedIn(post.linkedin, post.imageBuffer); }
       catch (err) { console.error('❌ LinkedIn:', err instanceof Error ? err.message : err); await notifyFailure('LinkedIn publish FAILED — the row will still say posted', err); }
     }
+
+    // The archive of what ADIRA wrote — the only way to learn which posts performed.
+    const postArchive = {
+      linkedin: post.linkedin,
+      instagram: post.instagram,
+      tweetBrief: post.tweetBrief,
+      linkedinChars: post.linkedin.length,
+      shapeName: post.shapeName,
+      imageStyle: post.imageStyle,
+      emotion: post.emotion,
+      audience: post.audience,
+    };
+    const publishMeta = linkedinUrn ? { linkedinUrn, publishedAt: new Date().toISOString() } : {};
 
     // Mark story as posted — prevents same story appearing at next scheduled run
     if (backlogId) {
       await markBacklogItemPosted(backlogId);
+      // Queued stories used to be marked posted with no record of the text actually written.
+      const { recordPublish } = await import('./supabase/queue');
+      await recordPublish(backlogId, { post: postArchive, ...publishMeta });
     } else {
       // Organic story — push as 'posted' with title for topic-based deduplication.
       // `youtubeVideo` keys are load-bearing (the 24h dedup at the top of this function reads
       // them); `post` is additive — the archive that lets us actually review what ADIRA wrote.
       await pushToBacklog('COMMENTARY', 0, {
         youtubeVideo: { url: post.sourceStory.url, title: post.sourceStory.title },
-        post: {
-          linkedin: post.linkedin,
-          instagram: post.instagram,
-          tweetBrief: post.tweetBrief,
-          linkedinChars: post.linkedin.length,
-          shapeName: post.shapeName,
-          imageStyle: post.imageStyle,
-          emotion: post.emotion,
-          audience: post.audience,
-        },
+        post: postArchive,
+        ...publishMeta,
       }, 1);
       // Immediately mark it posted
       const { data: inserted } = await (await import('./supabase/client')).serviceClient
@@ -485,7 +496,13 @@ export async function runExplainerAgent(): Promise<void> {
 
     if (AUTO_POST) {
       console.log('🚀 AUTO_POST=true — posting explainer to LinkedIn...');
-      try { await postToLinkedIn(post.linkedin, post.imageBuffer); }
+      try {
+        const linkedinUrn = await postToLinkedIn(post.linkedin, post.imageBuffer);
+        if (linkedinUrn && inserted?.id) {
+          const { recordPublish } = await import('./supabase/queue');
+          await recordPublish(inserted.id, { linkedinUrn, publishedAt: new Date().toISOString() });
+        }
+      }
       catch (err) { console.error('❌ LinkedIn:', err instanceof Error ? err.message : err); await notifyFailure('LinkedIn publish FAILED — the row will still say posted', err); }
     }
 

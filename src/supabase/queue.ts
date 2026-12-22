@@ -63,6 +63,24 @@ export async function markBacklogItemPosted(id: string): Promise<void> {
   }
 }
 
+// Merges publish metadata (LinkedIn URN, post text) into a row's `data` without touching the
+// existing keys — several of them are load-bearing for dedup. Never throws: an archive write
+// must not be able to fail a post that is already live.
+export async function recordPublish(id: string, extra: Record<string, unknown>): Promise<void> {
+  try {
+    const { data: row, error: readErr } = await supabase
+      .from('content_backlog').select('data').eq('id', id).single();
+    if (readErr) throw readErr;
+    const { error } = await supabase
+      .from('content_backlog')
+      .update({ data: { ...(row?.data ?? {}), ...extra } })
+      .eq('id', id);
+    if (error) throw error;
+  } catch (err) {
+    console.error('❌ Failed to archive publish metadata:', err instanceof Error ? err.message : err);
+  }
+}
+
 // Guards against double-posting when both an external trigger and GitHub's native (often
 // delayed) `schedule:` backup fire for the same slot. Uses a rolling window rather than a
 // calendar-day check because Commentary has two legitimate slots/day (~8h apart) — a 6h window
