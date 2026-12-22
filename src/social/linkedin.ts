@@ -26,7 +26,10 @@ export function renewAccessToken(): Promise<string | undefined> {
       }).toString(),
       { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000 }
     )
-    .then(res => res.data.access_token as string)
+    .then(res => {
+      console.log('🔑 LinkedIn token renewed');
+      return res.data.access_token as string;
+    })
     .catch((err: AxiosError) => {
       // Never log the error object: its request body holds the client secret.
       console.warn(`⚠️ LinkedIn token renewal failed (${err.response?.status ?? err.code}): ${JSON.stringify(err.response?.data ?? err.message)}`);
